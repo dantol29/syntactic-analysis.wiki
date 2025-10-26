@@ -91,14 +91,7 @@ cd ~/syntactic-analysis
 
 ## 🧱 Step 6 — Build & Run via Docker (inside the VM)
 ```bash
-make docker-build
-
-docker run --rm -it \
-  --network host \
-  -e DISPLAY=$DISPLAY \
-  -e SDL_VIDEODRIVER=x11 \
-  -v "$(pwd)/grammar:/app/grammar:ro" \
-  syntactic-analysis /app/grammar/main.grm
+make 
 ```
 A window should appear on your Mac 🎉
 
