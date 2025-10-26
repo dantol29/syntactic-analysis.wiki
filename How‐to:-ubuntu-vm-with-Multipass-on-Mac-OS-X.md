@@ -1,20 +1,18 @@
-
 # 🐫 OCaml Project Setup with Multipass, Docker, and X11 (macOS)
 
-This guide explains how to run the OCaml project in a lightweight Ubuntu VM (via **Multipass**) on macOS, using **Docker** for builds and **XQuartz** to display graphical windows (SDL / X11).
+This guide shows how to run the OCaml project in a lightweight Ubuntu VM (via **Multipass**) on macOS, using **Docker** for builds and **XQuartz** to display SDL/X11 windows.
 
 ---
 
-## 📦 Prerequisites
+## 📦 Prerequisites (on macOS)
 
-### macOS
-1. **Install XQuartz**
-   - Download from [https://www.xquartz.org](https://www.xquartz.org)
-   - Open **XQuartz → Preferences → Security**
-     - ✅ Enable **Allow connections from network clients**
+1) **Install XQuartz**
+   - Download from <https://www.xquartz.org>
+   - Open **XQuartz → Preferences → Security** and enable:
+     - ✅ **Allow connections from network clients**
    - Quit and restart XQuartz after enabling.
 
-2. **Install Multipass**
+2) **Install Multipass**
    ```bash
    brew install --cask multipass
    ```
@@ -31,21 +29,28 @@ multipass launch 22.04 -n ocaml-cloud --disk 10G --memory 2G --cpus 2
 multipass list
 multipass shell ocaml-cloud
 ```
-
-You’re now in an Ubuntu 22.04 VM.
+You are now inside an Ubuntu 22.04 VM as user `ubuntu`.
 
 ---
 
-## 🧰 Step 2 — Install build tools and Docker inside the VM
-Run these commands **inside the VM**:
-
+## 🧰 Step 2 — Install build tools inside the VM (needed for `make`)
+Run the following **inside the VM**:
 ```bash
 sudo apt update
-sudo apt install -y build-essential make git opam m4 pkg-config
+sudo apt install -y build-essential make git opam m4 pkg-config x11-apps
+```
+- `make` is required to run `make docker-build`.
+- `x11-apps` gives you `xeyes` to test X11 forwarding later.
+
+---
+
+## 🐋 Step 3 — Install Docker inside the VM
+Still inside the VM:
+```bash
 sudo apt install -y ca-certificates curl gnupg
 sudo install -m 0755 -d /etc/apt/keyrings
 curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
-echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg]   https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" |   sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
 sudo apt update
 sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 sudo usermod -aG docker ubuntu
@@ -55,84 +60,102 @@ docker run hello-world
 
 ---
 
-## 📁 Step 3 — Transfer your repository
-On macOS (outside the VM):
+## 📁 Step 4 — Transfer your repository
+From **macOS** (outside the VM), in the folder that contains your repo:
 ```bash
 multipass transfer -r ./syntactic-analysis ocaml-cloud:/home/ubuntu/
 ```
-
-Inside the VM:
+Back **inside the VM**:
 ```bash
 cd ~/syntactic-analysis
 ```
 
 ---
 
-## 🪟 Step 4 — Enable X11 (window forwarding to macOS)
-1. On macOS, allow the VM to connect to XQuartz:
+## 🪟 Step 5 — Enable X11 (window appears on your Mac)
+
+1) On **macOS**, allow the VM to connect to XQuartz:
    ```bash
    VM_IP=$(multipass info ocaml-cloud | awk '/IPv4/{print $2}')
    xhost + $VM_IP
    ```
 
-2. Inside the VM:
+2) In the **VM**, set `DISPLAY` to your Mac (the VM's default gateway):
    ```bash
-   sudo apt update && sudo apt install -y x11-apps
    HOST_IP=$(ip route | awk '/default/ {print $3}')
    export DISPLAY=${HOST_IP}:0
-   xeyes   # test — eyes window should appear on your Mac
+   xeyes   # test — an eyes window should pop up on your Mac
    ```
 
 ---
 
-## 🧱 Step 5 — Build & Run via Docker
-Inside the VM:
+## 🧱 Step 6 — Build & Run via Docker (inside the VM)
 ```bash
 make docker-build
 
-docker run --rm -it   --network host   -e DISPLAY=$DISPLAY   -e SDL_VIDEODRIVER=x11   -v "$(pwd)/grammar:/app/grammar:ro"   syntactic-analysis /app/grammar/main.grm
+docker run --rm -it \
+  --network host \
+  -e DISPLAY=$DISPLAY \
+  -e SDL_VIDEODRIVER=x11 \
+  -v "$(pwd)/grammar:/app/grammar:ro" \
+  syntactic-analysis /app/grammar/main.grm
+```
+A window should appear on your Mac 🎉
+
+---
+
+## 🧠 Step 7 — Make X11 persistent (no need to retype `$DISPLAY`)
+After verifying that XQuartz + X11 works (you saw the `xeyes` window once), run this **once inside the VM**:
+
+```bash
+echo '
+# X11 forwarding for Multipass + Mac
+HOST_IP=$(ip route | awk "/default/ {print \$3}")
+export DISPLAY=${HOST_IP}:0' >> ~/.bashrc && source ~/.bashrc
 ```
 
-The SDL window should appear on your Mac 🎉
+Then test:
+```bash
+echo $DISPLAY
+xeyes
+```
+
+From now on, every time you `multipass shell ocaml-cloud`, the VM will automatically set the correct `DISPLAY` variable 🎉
 
 ---
 
 ## ⚙️ Troubleshooting
 
-- **No window / X11 error**
-  - Ensure XQuartz is running and “Allow network clients” is checked.
-  - Run on macOS:
+- **No window / X11 errors**
+  - Ensure XQuartz is running and “Allow network clients” is enabled.
+  - On macOS:
     ```bash
     xhost + $(multipass info ocaml-cloud | awk '/IPv4/{print $2}')
     ```
   - In VM:
     ```bash
-    HOST_IP=$(ip route | awk '/default/{print $3}')
+    HOST_IP=$(ip route | awk '/default/ {print $3}')
     export DISPLAY=${HOST_IP}:0
     xeyes
     ```
 
-- **Docker "No video device"**
-  - Add:
+- **Docker "No available video device"**
+  - Make sure `--network host` is set and `DISPLAY` is exported as above.
+  - Try software rendering if needed:
     ```bash
     -e LIBGL_ALWAYS_SOFTWARE=1
     ```
 
----
-
-## 🧭 Useful commands
-| Action | Command |
-|---------|----------|
-| Enter VM | `multipass shell ocaml-cloud` |
-| List VMs | `multipass list` |
-| Stop VM | `multipass stop ocaml-cloud` |
-| Start VM | `multipass start ocaml-cloud` |
-| Delete VM | `multipass delete ocaml-cloud && multipass purge` |
-| Get VM IP | `multipass info ocaml-cloud` |
+- **Clean start**
+  ```bash
+  multipass stop ocaml-cloud
+  multipass delete ocaml-cloud
+  multipass purge
+  ```
 
 ---
 
-## ✅ Summary
+## ✅ Quick Summary
 
 ```bash
 # macOS
@@ -140,12 +163,30 @@ open -a XQuartz
 VM_IP=$(multipass info ocaml-cloud | awk '/IPv4/{print $2}'); xhost + $VM_IP
 
 # VM
+sudo apt update
 sudo apt install -y build-essential make git opam m4 pkg-config x11-apps
+
+# Repo
+multipass transfer -r ./syntactic-analysis ocaml-cloud:/home/ubuntu/   # (run on macOS)
+cd ~/syntactic-analysis                                                # (in VM)
+
+# X11
 HOST_IP=$(ip route | awk '/default/ {print $3}'); export DISPLAY=${HOST_IP}:0
 xeyes
 
+# Make X11 persistent (once)
+echo '
+# X11 forwarding for Multipass + Mac
+HOST_IP=$(ip route | awk "/default/ {print \$3}")
+export DISPLAY=${HOST_IP}:0' >> ~/.bashrc && source ~/.bashrc
+
 # Docker
-cd ~/syntactic-analysis
+# (install Docker as in Step 3 once)
 make docker-build
-docker run --rm -it --network host   -e DISPLAY=$DISPLAY -e SDL_VIDEODRIVER=x11   -v "$(pwd)/grammar:/app/grammar:ro"   syntactic-analysis /app/grammar/main.grm
+docker run --rm -it --network host \
+  -e DISPLAY=$DISPLAY -e SDL_VIDEODRIVER=x11 \
+  -v "$(pwd)/grammar:/app/grammar:ro" \
+  syntactic-analysis /app/grammar/main.grm
 ```
+
+---
